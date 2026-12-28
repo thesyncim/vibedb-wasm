@@ -120,6 +120,10 @@ BenchmarkRedactPIISQL64-16        1059   1082669 ns/op    4.48 MB/s  81090 B/op 
 
 All direct WebAssembly calls (batch and scalar) run at `0 B/op, 0 allocs/op`.
 
-## Adapter Note
+## Runtime Registration
 
-`runtime_adapter.go` wires `github.com/thesyncim/vibedb-wasm` to `driver.RegisterWASMRuntime` locally. Once `github.com/thesyncim/vibedb-wasm/vibedbdriver` is released, `runtime_adapter.go` can be replaced with a blank import.
+`main.go` enables `CREATE FUNCTION ... LANGUAGE wasm` with a single blank import:
+
+```go
+import _ "github.com/thesyncim/vibedb-wasm/vibedbdriver"
+```

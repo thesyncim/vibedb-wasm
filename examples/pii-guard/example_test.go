@@ -314,8 +314,6 @@ func TestSandboxIsolationAndTrapSafety(t *testing.T) {
 }
 
 func TestSQLEndToEnd(t *testing.T) {
-	registerVibeDBWASM()
-
 	db, err := sql.Open("vibedb", filepath.Join(t.TempDir(), "tickets.db"))
 	if err != nil {
 		t.Fatalf("open: %v", err)
@@ -537,7 +535,6 @@ func BenchmarkLuhnValidScalar64(b *testing.B) {
 }
 
 func BenchmarkRedactPIISQL64(b *testing.B) {
-	registerVibeDBWASM()
 	db, err := sql.Open("vibedb", filepath.Join(b.TempDir(), "bench.db"))
 	if err != nil {
 		b.Fatal(err)

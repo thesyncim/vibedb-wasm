@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	_ "embed"
 	"encoding/base64"
 	"fmt"
 	"log"
@@ -10,8 +11,14 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/thesyncim/vibedb/sql/driver"
+	_ "github.com/thesyncim/vibedb-wasm/vibedbdriver"
 )
+
+// SmartRankerWASM is the prebuilt TinyGo WebAssembly SIMD module compiled from
+// ./guest via ./build.sh.
+//
+//go:embed smart_ranker.wasm
+var SmartRankerWASM []byte
 
 type docEntry struct {
 	id        int
@@ -146,8 +153,6 @@ func seedDocs(db *sql.DB) error {
 }
 
 func main() {
-	driver.RegisterWASMRuntime(newRuntimeAdapter())
-
 	dir, err := os.MkdirTemp("", "vibedb-smart-ranker-*")
 	if err != nil {
 		log.Fatalf("create temp dir: %v", err)

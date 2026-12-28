@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	wasmext "github.com/thesyncim/vibedb-wasm"
-	"github.com/thesyncim/vibedb/sql/driver"
 )
 
 const refHalfLifeDays = 30.0
@@ -105,12 +104,6 @@ func approxEqual(a, b, tol float64) bool {
 
 func openTestDB(t *testing.T) *sql.DB {
 	t.Helper()
-	prev := driver.RegisteredWASMRuntime()
-	driver.RegisterWASMRuntime(newRuntimeAdapter())
-	t.Cleanup(func() {
-		driver.RegisterWASMRuntime(prev)
-	})
-
 	db, err := sql.Open("vibedb", filepath.Join(t.TempDir(), "ranker.db"))
 	if err != nil {
 		t.Fatalf("open db: %v", err)
