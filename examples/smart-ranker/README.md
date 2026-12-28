@@ -43,12 +43,13 @@ ORDER BY score DESC
 LIMIT 5;
 ```
 
-## Runtime Adapter Note
+## Runtime Registration
 
-`runtime_adapter.go` wires `github.com/thesyncim/vibedb-wasm` to VibeDB's
-`driver.WASMRuntime` locally. It can be replaced by a single blank import
-(`_ "github.com/thesyncim/vibedb-wasm/vibedbdriver"`) once that package is
-available in `vibedb-wasm`.
+`main.go` enables `CREATE FUNCTION ... LANGUAGE wasm` with a single blank import:
+
+```go
+import _ "github.com/thesyncim/vibedb-wasm/vibedbdriver"
+```
 
 ## Running
 

@@ -9,7 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
-	_ "github.com/thesyncim/vibedb/sql/driver"
+	_ "github.com/thesyncim/vibedb-wasm/vibedbdriver"
 )
 
 //go:embed wasm/redact_pii.wasm
@@ -92,8 +92,6 @@ func seedTickets(db *sql.DB) error {
 }
 
 func main() {
-	registerVibeDBWASM()
-
 	tmpDir, err := os.MkdirTemp("", "vibedb-pii-guard-*")
 	if err != nil {
 		log.Fatalf("temp dir: %v", err)
