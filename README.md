@@ -51,6 +51,14 @@ All three examples use only `import _ "github.com/thesyncim/vibedb-wasm/vibedbdr
 | [`examples/smart-ranker`](examples/smart-ranker) | `15,309 B` | host SIMD (`f32_cosine`, `f32_dot`, `f32_l2`), `f64` / `f32` batch, `CallWithStack` scalar | `recency_decay`: **7.6×** (`68.7 µs` vs `521.8 µs` / 1,024 rows), `cosine_sim` 1536-dim: `11.4 µs` (`7.4 ns/dim`), `0 B/op, 0 allocs/op` |
 | [`examples/pii-guard`](examples/pii-guard) | `11,599 B` (`7,303` + `2,498` + `1,798 B`) | `bytes` batch (zero WASI / host imports) | `redact_pii`: **1.62×** (`361.5 µs` vs `586.4 µs` / 64 rows, `13.4 MB/s`), `luhn_valid`: **1.72×** (`150.5 µs` vs `259.0 µs`, `32.2 MB/s`), `0 B/op, 0 allocs/op` |
 
+## Documentation
+
+- [Documentation Index](docs/README.md)
+- [Architecture](docs/architecture.md) — sandbox, `wasi_snapshot_preview1`, `InstancePool`, columnar batch ABI, host SIMD, and `vibedbdriver` seam
+- [API Reference](docs/api.md) — exported types, limits, error semantics, and `-tags nowasm`
+- [Authoring TinyGo Extensions](docs/authoring-tinygo-extensions.md) — TinyGo `0.41.1` flags, scratch buffers, `bytes` vs. numeric ABIs, and live hot-swap
+- [Testing & Benchmarks](docs/testing.md) — `-race`, `-tags nowasm`, `GOEXPERIMENT=simd`, fuzz smoke, and rebuilding `.wasm` artifacts
+
 ## Testing
 
 ```sh
