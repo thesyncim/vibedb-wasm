@@ -1,0 +1,22 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.x"
+      - run: go vet ./...
+      - run: go test -race -count=1 ./...
+      - run: go test -tags nowasm -count=1 ./...
+      - run: GOEXPERIMENT=simd go test -race -count=1 ./...
+      - run: GOOS=linux GOARCH=386 go build ./...
+      - run: GOOS=windows GOARCH=386 go build ./...
