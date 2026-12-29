@@ -1,3 +1,7 @@
-module github.com/thesyncim/vibedb-wasm/examples/pii-guard/guest
+module pii-guard-guest
 
 go 1.26
+
+require github.com/thesyncim/vibedb-wasm/guest v0.3.0
+
+replace github.com/thesyncim/vibedb-wasm/guest => ../../../guest

@@ -15,23 +15,34 @@ import (
 // intrinsics directly over WASM linear memory with zero copies and zero allocs.
 const VibeDBHostModuleName = "vibedb"
 
-func registerHostSIMDModule(ctx context.Context, rt wazero.Runtime) error {
+// registerVibeDBHostModule registers VibeDB's native hardware SIMD intrinsics
+// and/or safe HostCap callbacks under module name "vibedb".
+func registerVibeDBHostModule(ctx context.Context, rt wazero.Runtime, enableSIMD bool, caps []HostCap) error {
 	i32 := api.ValueTypeI32
 	f32 := api.ValueTypeF32
 
 	b := rt.NewHostModuleBuilder(VibeDBHostModuleName)
 
-	b.NewFunctionBuilder().
-		WithGoModuleFunction(api.GoModuleFunc(hostSimdDotF32), []api.ValueType{i32, i32, i32}, []api.ValueType{f32}).
-		Export("vibedb_simd_dot_f32")
+	if enableSIMD {
+		b.NewFunctionBuilder().
+			WithGoModuleFunction(api.GoModuleFunc(hostSimdDotF32), []api.ValueType{i32, i32, i32}, []api.ValueType{f32}).
+			Export("vibedb_simd_dot_f32")
 
-	b.NewFunctionBuilder().
-		WithGoModuleFunction(api.GoModuleFunc(hostSimdCosineF32), []api.ValueType{i32, i32, i32}, []api.ValueType{f32}).
-		Export("vibedb_simd_cosine_f32")
+		b.NewFunctionBuilder().
+			WithGoModuleFunction(api.GoModuleFunc(hostSimdCosineF32), []api.ValueType{i32, i32, i32}, []api.ValueType{f32}).
+			Export("vibedb_simd_cosine_f32")
 
-	b.NewFunctionBuilder().
-		WithGoModuleFunction(api.GoModuleFunc(hostSimdL2F32), []api.ValueType{i32, i32, i32}, []api.ValueType{f32}).
-		Export("vibedb_simd_l2_f32")
+		b.NewFunctionBuilder().
+			WithGoModuleFunction(api.GoModuleFunc(hostSimdL2F32), []api.ValueType{i32, i32, i32}, []api.ValueType{f32}).
+			Export("vibedb_simd_l2_f32")
+	}
+
+	if len(caps) > 0 {
+		dispatch := newHostCapDispatch(caps)
+		b.NewFunctionBuilder().
+			WithGoModuleFunction(api.GoModuleFunc(dispatch.call), []api.ValueType{i32, i32, i32, i32, i32, i32}, []api.ValueType{i32}).
+			Export(HostCallExport)
+	}
 
 	_, err := b.Instantiate(ctx)
 	return err

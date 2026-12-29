@@ -82,8 +82,12 @@ type Config struct {
 	// ClockNowNanos optionally overrides WASI clock_time_get for deterministic tests.
 	ClockNowNanos func(clockID uint32) uint64
 
-	// HostImports registers additional custom host functions.
+	// HostImports registers additional custom low-level wazero host functions.
 	HostImports []HostImport
+
+	// HostCaps registers safe, typed, zero-unsafe host capabilities callable by
+	// guest code via vibedb.vibedb_host_call (e.g. StaticKV lookup tables).
+	HostCaps []HostCap
 
 	// ForceInterpreter forces wazero's portable interpreter even on amd64/arm64
 	// (useful for testing/benchmarking interpreter vs native JIT).

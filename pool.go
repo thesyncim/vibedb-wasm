@@ -4,10 +4,10 @@ package wasmext
 
 import (
 	"context"
+	"math/rand/v2"
 	"runtime"
 	"sync"
 	"sync/atomic"
-	"unsafe"
 
 	"golang.org/x/sys/cpu"
 )
@@ -120,9 +120,10 @@ func (p *InstancePool) checkDrained() {
 }
 
 func poolSlotHint(n int) int {
-	var local int
-	x := uint64(uintptr(unsafe.Pointer(&local)))
-	return int(((x * 11400714819323198485) >> 32) % uint64(n))
+	if n <= 1 {
+		return 0
+	}
+	return rand.IntN(n)
 }
 
 func (p *InstancePool) tryPopSlot() (*Instance, int) {

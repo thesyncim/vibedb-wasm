@@ -38,7 +38,7 @@ Pure-computation guests that emit no imports (such as `examples/pii-guard`) can 
 
 WebAssembly `Instance` objects are single-threaded and own their linear memory. `InstancePool` (`pool.go`) multiplexes concurrent callers safely across a bounded slice of cache-line-padded `atomic.Pointer[Instance]` slots (`poolSlot` with `cpu.CacheLinePad`):
 
-- **Warm path (`Acquire` / `Release`):** uses a stack-address-hashed start hint (`poolSlotHint`) and atomic `CompareAndSwap` with zero mutex acquisitions and zero heap allocations.
+- **Warm path (`Acquire` / `Release`):** uses a per-M `math/rand/v2` start hint (`poolSlotHint`, zero `unsafe`, zero locks) and atomic `CompareAndSwap` with zero mutex acquisitions and zero heap allocations.
 - **Cold path:** acquires `mu`, allocates up to `MaxInstances` (default `16`), or waits on a `sync.Cond` with context cancellation support (`context.AfterFunc`).
 - **Prewarming:** `PoolConfig.Prewarm` eagerly instantiates instances during pool construction. `NewBatchRunner` defaults `Prewarm` to `1` and eagerly runs `ensureBatchScratch` on every prewarmed instance so even the first batch call allocates `0 B/op`.
 - **Trap quarantine:** any trap or context cancellation returned by `CallWithStack` marks `inst.poisoned = true`. When returned to `Release`, poisoned instances are immediately closed and evicted (`stats.Quarantines++`), freeing linear memory and their pool slot so subsequent callers receive a fresh sandbox.
@@ -70,13 +70,16 @@ WebAssembly `Instance` objects are single-threaded and own their linear memory. 
 | `vibedb_eval_f32_cosine` | `(aPtr, bPtr, count) -> f32` | Two 16-byte-aligned `f32` vectors in scratch; returns cosine similarity. |
 | `vibedb_eval_f32_l2` | `(aPtr, bPtr, count) -> f32` | Two 16-byte-aligned `f32` vectors in scratch; returns squared L2 distance. |
 
-## Host SIMD Intrinsics (`vibedb` Module)
+## Host Capabilities (`HostCap`) & SIMD Intrinsics (`vibedb` Module)
 
-Unless `Config.DisableHostSIMD` is `true`, `Compile` registers a host module named `"vibedb"` (`host_simd.go`) exporting:
+Unless both `Config.DisableHostSIMD` is `true` and `Config.HostCaps` is empty, `Compile` registers a host module named `"vibedb"` (`host_simd.go`, `host_caps.go`) exporting:
 
 - `vibedb_simd_dot_f32(aPtr, bPtr, count) -> f32`
 - `vibedb_simd_cosine_f32(aPtr, bPtr, count) -> f32`
 - `vibedb_simd_l2_f32(aPtr, bPtr, count) -> f32`
+- `vibedb_host_call(namePtr, nameLen, reqPtr, reqLen, respPtr, respCap) -> i32` (when `Config.HostCaps` is non-empty)
+
+See [Extension ABI v1 (`VDBX`) Specification](abi.md) for the self-describing multi-operation manifest, 16-byte-aligned batch frames, TVF `RowMap`, parallel aggregate protocol, and structured UTF-8 errors.
 
 Each intrinsic reads guest memory directly via `mod.Memory().Read` and writes NaN if pointer bounds overflow. Architecture dispatch uses Go 1.27 `simd/archsimd` build tags:
 

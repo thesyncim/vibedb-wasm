@@ -18,9 +18,12 @@ if [[ -z "${WASMOPT:-}" ]]; then
 fi
 export WASMOPT="${WASMOPT:-}"
 
-# Build policy v1 and v2 as compact freestanding WebAssembly modules
-# (zero WASI/scheduler overhead, zero-alloc columnar batch + scalar exports).
-(cd guest && "$TINYGO" build -target=wasm-unknown -opt=2 -no-debug -gc=leaking -scheduler=none -o ../fraud_pricing_v1.wasm .)
-(cd guest && "$TINYGO" build -target=wasm-unknown -opt=2 -no-debug -gc=leaking -scheduler=none -tags v2 -o ../fraud_pricing_v2.wasm .)
+OPT_LEVEL="${OPT_LEVEL:-2}"
+if [[ -z "${WASMOPT}" ]]; then
+  OPT_LEVEL=1
+fi
+
+(cd guest && "$TINYGO" build -target=wasm-unknown -buildmode=c-shared -opt="$OPT_LEVEL" -no-debug -gc=leaking -scheduler=none -panic=trap -o ../fraud_pricing_v1.wasm .)
+(cd guest && "$TINYGO" build -target=wasm-unknown -buildmode=c-shared -opt="$OPT_LEVEL" -no-debug -gc=leaking -scheduler=none -panic=trap -tags v2 -o ../fraud_pricing_v2.wasm .)
 
 ls -lh fraud_pricing_v1.wasm fraud_pricing_v2.wasm

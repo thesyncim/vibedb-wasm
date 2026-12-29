@@ -6,7 +6,7 @@ All commands use the standard Go build cache reported by `go env GOCACHE` and re
 
 ```sh
 go vet ./...
-go test -race -count=1 ./...
+go test -race -count=1 ./...       # includes TestZeroUnsafeAnywhere
 go test -tags nowasm -count=1 ./...
 GOEXPERIMENT=simd go test -race -count=1 ./...
 GOOS=linux GOARCH=386 go build ./...
@@ -31,11 +31,12 @@ go test -run='^$' -fuzz=FuzzCompileAndValidate -fuzztime=2s .
 
 ## Nested Submodules
 
-Run vet and race-enabled tests across `vibedbdriver` and all three examples:
+Run vet and race-enabled tests across `guest`, `vibedbdriver`, and all four examples:
 
 ```sh
+(cd guest && go vet ./... && go test -race -count=1 ./...)
 (cd vibedbdriver && go vet ./... && GOEXPERIMENT=simd go test -race -count=1 ./... && go test -tags nowasm -count=1 ./...)
-for d in examples/fraud-pricing examples/smart-ranker examples/pii-guard; do
+for d in examples/fraud-pricing examples/smart-ranker examples/pii-guard examples/event-router; do
   (cd "$d" && go vet ./... && GOEXPERIMENT=simd go test -race -count=1 ./...)
 done
 ```
@@ -61,4 +62,5 @@ All compiled `.wasm` binaries are committed so `go test` and `go run .` work wit
 ./examples/fraud-pricing/build.sh
 ./examples/smart-ranker/build.sh
 ./examples/pii-guard/guest/build.sh
+./examples/event-router/build.sh
 ```

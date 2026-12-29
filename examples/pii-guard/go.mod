@@ -3,7 +3,7 @@ module github.com/thesyncim/vibedb-wasm/examples/pii-guard
 go 1.27
 
 require (
-	github.com/thesyncim/vibedb-wasm v0.1.0
+	github.com/thesyncim/vibedb-wasm v0.3.0
 	github.com/thesyncim/vibedb-wasm/vibedbdriver v0.0.0
 )
 

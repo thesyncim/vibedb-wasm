@@ -9,6 +9,9 @@ package vibedbdriver
 
 import (
 	"context"
+	"database/sql"
+	"encoding/base64"
+	"fmt"
 
 	wasmext "github.com/thesyncim/vibedb-wasm"
 	"github.com/thesyncim/vibedb/sql/driver"
@@ -39,6 +42,55 @@ func NewRuntime() *Runtime {
 // driver.WASMRuntime so CREATE FUNCTION ... LANGUAGE wasm is enabled immediately.
 func Register() {
 	driver.RegisterWASMRuntime(NewRuntime())
+}
+
+// DescribeWASM inspects a self-describing Extension ABI v1 (VDBX) WebAssembly
+// binary and returns its metadata and declared operations without modifying db.
+func DescribeWASM(ctx context.Context, wasmBytes []byte) (wasmext.ExtensionInfo, []wasmext.OpInfo, error) {
+	ext, err := wasmext.LoadExtension(ctx, wasmBytes, wasmext.Config{}, wasmext.PoolConfig{MaxInstances: 1, Prewarm: 1})
+	if err != nil {
+		return wasmext.ExtensionInfo{}, nil, err
+	}
+	defer ext.Close(ctx)
+	ops := ext.Ops()
+	infos := make([]wasmext.OpInfo, len(ops))
+	for i, op := range ops {
+		infos[i] = op.Info()
+	}
+	return ext.Info(), infos, nil
+}
+
+// SQLFuncSpec describes one CREATE OR REPLACE FUNCTION ... LANGUAGE wasm binding.
+type SQLFuncSpec struct {
+	Name       string   // SQL function name
+	ParamTypes []string // e.g. []string{"BIGINT", "BIGINT"}
+	ReturnType string   // e.g. "BIGINT" or "TEXT"
+	Symbol     string   // WASM export symbol (optional; defaults to Name)
+}
+
+// RegisterSQL registers one or more SQL functions from raw WASM bytes onto db
+// without manual base64 encoding or DDL string formatting.
+func RegisterSQL(db *sql.DB, wasmBytes []byte, specs ...SQLFuncSpec) error {
+	b64 := base64.StdEncoding.EncodeToString(wasmBytes)
+	for _, sp := range specs {
+		params := ""
+		for i, pt := range sp.ParamTypes {
+			if i > 0 {
+				params += ", "
+			}
+			params += fmt.Sprintf("a%d %s", i, pt)
+		}
+		symClause := ""
+		if sp.Symbol != "" {
+			symClause = fmt.Sprintf(" SYMBOL '%s'", sp.Symbol)
+		}
+		ddl := fmt.Sprintf("CREATE OR REPLACE FUNCTION %s(%s) RETURNS %s LANGUAGE wasm AS '%s'%s",
+			sp.Name, params, sp.ReturnType, b64, symClause)
+		if _, err := db.Exec(ddl); err != nil {
+			return fmt.Errorf("vibedbdriver: register %s: %w", sp.Name, err)
+		}
+	}
+	return nil
 }
 
 // Compile compiles raw WebAssembly bytes into a reusable, sandboxed WASMModule.

@@ -1,25 +1,20 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	_ "embed"
-	"encoding/base64"
 	"fmt"
 	"log"
 	"os"
 	"path/filepath"
 
-	_ "github.com/thesyncim/vibedb-wasm/vibedbdriver"
+	wasmext "github.com/thesyncim/vibedb-wasm"
+	"github.com/thesyncim/vibedb-wasm/vibedbdriver"
 )
 
-//go:embed wasm/redact_pii.wasm
-var redactPIIWASM []byte
-
-//go:embed wasm/extract_domain.wasm
-var extractDomainWASM []byte
-
-//go:embed wasm/luhn_valid.wasm
-var luhnValidWASM []byte
+//go:embed wasm/pii_guard.wasm
+var piiGuardWASM []byte
 
 type ticketRow struct {
 	id      int64
@@ -56,26 +51,14 @@ var sampleTickets = []ticketRow{
 }
 
 func registerPIIGuardFunctions(db *sql.DB) error {
-	defs := []struct {
-		name    string
-		retType string
-		wasm    []byte
-	}{
-		{name: "redact_pii", retType: "TEXT", wasm: redactPIIWASM},
-		{name: "extract_domain", retType: "TEXT", wasm: extractDomainWASM},
-		{name: "luhn_valid", retType: "TEXT", wasm: luhnValidWASM},
-	}
-	for _, d := range defs {
-		b64 := base64.StdEncoding.EncodeToString(d.wasm)
-		ddl := fmt.Sprintf(
-			`CREATE OR REPLACE FUNCTION %s(s TEXT) RETURNS %s LANGUAGE wasm AS '%s' SYMBOL 'vibedb_eval_bytes_batch'`,
-			d.name, d.retType, b64,
-		)
-		if _, err := db.Exec(ddl); err != nil {
-			return fmt.Errorf("register %s: %w", d.name, err)
-		}
-	}
-	return nil
+	return vibedbdriver.RegisterSQL(db, piiGuardWASM,
+		vibedbdriver.SQLFuncSpec{
+			Name:       "redact_pii",
+			ParamTypes: []string{"TEXT"},
+			ReturnType: "TEXT",
+			Symbol:     wasmext.ExportEvalBytesBatch,
+		},
+	)
 }
 
 func seedTickets(db *sql.DB) error {
@@ -92,6 +75,54 @@ func seedTickets(db *sql.DB) error {
 }
 
 func main() {
+	ctx := context.Background()
+	ext, err := wasmext.LoadExtension(ctx, piiGuardWASM, wasmext.Config{DisableWASI: true}, wasmext.PoolConfig{MaxInstances: 4, Prewarm: 2})
+	if err != nil {
+		log.Fatalf("load extension: %v", err)
+	}
+	defer ext.Close(ctx)
+
+	info := ext.Info()
+	fmt.Printf("Loaded SINGLE module pii_guard.wasm (%d B): %s v%s\n", len(piiGuardWASM), info.Name, info.Version)
+	for _, op := range ext.Ops() {
+		fmt.Printf("  - %-20s [%s] %s\n", op.Name(), op.Kind(), op.Info().Doc)
+	}
+	fmt.Println()
+
+	// Run all 5 ops directly via the zero-unsafe Extension ABI v1 interface.
+	luhnOp, _ := ext.Op("luhn_valid")
+	domOp, _ := ext.Op("extract_domain")
+	modeOp, _ := ext.Op("redact_pii_mode")
+	tokOp, _ := ext.Op("extract_pii_tokens")
+
+	fmt.Println("=== Extension ABI v1: Multi-Op Inspection ===")
+	for _, row := range sampleTickets {
+		dom, err := domOp.Call(ctx, wasmext.TextVal(row.contact))
+		if err != nil {
+			log.Fatalf("extract_domain: %v", err)
+		}
+		hasCard, err := luhnOp.Call(ctx, wasmext.TextVal(row.body))
+		if err != nil {
+			log.Fatalf("luhn_valid: %v", err)
+		}
+		audit, err := modeOp.Call(ctx, wasmext.TextVal(row.body), wasmext.TextVal("audit"))
+		if err != nil {
+			log.Fatalf("redact_pii_mode: %v", err)
+		}
+		fmt.Printf("[#%d] domain=%-20s luhn=%-5v %s\n", row.id, dom.Text(), hasCard.Bool, audit.Text())
+
+		var in, out wasmext.Batch
+		in.AddText([]byte(row.body), []uint32{0, uint32(len(row.body))})
+		if err := tokOp.EvalBatch(ctx, &in, &out); err != nil {
+			log.Fatalf("extract_pii_tokens: %v", err)
+		}
+		for r := 0; r < out.RowCount; r++ {
+			fmt.Printf("      token kind=%-6s masked=%-18s offset=%d\n",
+				out.RowValue(0, r).Text(), out.RowValue(1, r).Text(), out.RowValue(2, r).I64)
+		}
+	}
+
+	// Also demonstrate classic VibeDB SQL execution from the exact same .wasm binary.
 	tmpDir, err := os.MkdirTemp("", "vibedb-pii-guard-*")
 	if err != nil {
 		log.Fatalf("temp dir: %v", err)
@@ -111,46 +142,18 @@ func main() {
 		log.Fatalf("seed tickets: %v", err)
 	}
 
-	fmt.Printf("Loaded WASM modules: redact_pii=%d B, extract_domain=%d B, luhn_valid=%d B\n\n",
-		len(redactPIIWASM), len(extractDomainWASM), len(luhnValidWASM))
-
-	fmt.Println("=== Redacted Support Tickets ===")
-	rows, err := db.Query(`SELECT id, extract_domain(contact), body, redact_pii(body) FROM support_tickets ORDER BY id`)
+	fmt.Println("\n=== VibeDB SQL: redact_pii(body) ===")
+	rows, err := db.Query(`SELECT id, redact_pii(body) FROM support_tickets ORDER BY id`)
 	if err != nil {
 		log.Fatalf("query redacted: %v", err)
 	}
+	defer rows.Close()
 	for rows.Next() {
 		var id int64
-		var domain, before, after string
-		if err := rows.Scan(&id, &domain, &before, &after); err != nil {
-			rows.Close()
+		var after string
+		if err := rows.Scan(&id, &after); err != nil {
 			log.Fatalf("scan redacted: %v", err)
 		}
-		if domain == "" {
-			domain = "(none)"
-		}
-		fmt.Printf("[#%d] domain=%s\n  BEFORE: %s\n  AFTER:  %s\n", id, domain, before, after)
-	}
-	if err := rows.Err(); err != nil {
-		log.Fatalf("rows redacted: %v", err)
-	}
-	rows.Close()
-
-	fmt.Println("\n=== Tickets Containing Luhn-Valid Card Numbers ===")
-	cardRows, err := db.Query(`SELECT id, extract_domain(contact), redact_pii(body) FROM support_tickets WHERE luhn_valid(body) = '1' ORDER BY id`)
-	if err != nil {
-		log.Fatalf("query cards: %v", err)
-	}
-	defer cardRows.Close()
-	for cardRows.Next() {
-		var id int64
-		var domain, redacted string
-		if err := cardRows.Scan(&id, &domain, &redacted); err != nil {
-			log.Fatalf("scan cards: %v", err)
-		}
-		fmt.Printf("[#%d] domain=%s | %s\n", id, domain, redacted)
-	}
-	if err := cardRows.Err(); err != nil {
-		log.Fatalf("rows cards: %v", err)
+		fmt.Printf("[#%d] %s\n", id, after)
 	}
 }

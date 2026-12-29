@@ -70,9 +70,9 @@ func Compile(ctx context.Context, wasmBytes []byte, cfg Config) (*Module, error)
 		}
 	}
 
-	if !cfg.DisableHostSIMD {
-		if err := registerHostSIMDModule(ctx, rt); err != nil {
-			return nil, fmt.Errorf("wasmext: register host simd: %w", err)
+	if !cfg.DisableHostSIMD || len(cfg.HostCaps) > 0 {
+		if err := registerVibeDBHostModule(ctx, rt, !cfg.DisableHostSIMD, cfg.HostCaps); err != nil {
+			return nil, fmt.Errorf("wasmext: register vibedb host module: %w", err)
 		}
 	}
 
@@ -484,6 +484,35 @@ func (inst *Instance) CallI32_6(ctx context.Context, fn FuncHandle, a0, a1, a2, 
 	inst.callStack[4] = uint64(uint32(a4))
 	inst.callStack[5] = uint64(uint32(a5))
 	if err := inst.CallWithStack(ctx, fn, inst.callStack[:6]); err != nil {
+		return 0, err
+	}
+	return int32(inst.callStack[0]), nil
+}
+
+// CallI32_5 invokes an (i32, i32, i32, i32, i32) -> i32 function with 0 B/op, 0 allocs/op.
+func (inst *Instance) CallI32_5(ctx context.Context, fn FuncHandle, a0, a1, a2, a3, a4 int32) (int32, error) {
+	inst.callStack[0] = uint64(uint32(a0))
+	inst.callStack[1] = uint64(uint32(a1))
+	inst.callStack[2] = uint64(uint32(a2))
+	inst.callStack[3] = uint64(uint32(a3))
+	inst.callStack[4] = uint64(uint32(a4))
+	if err := inst.CallWithStack(ctx, fn, inst.callStack[:5]); err != nil {
+		return 0, err
+	}
+	return int32(inst.callStack[0]), nil
+}
+
+// CallI32_8 invokes an 8-arg i32 -> i32 function with 0 B/op, 0 allocs/op.
+func (inst *Instance) CallI32_8(ctx context.Context, fn FuncHandle, a0, a1, a2, a3, a4, a5, a6, a7 int32) (int32, error) {
+	inst.callStack[0] = uint64(uint32(a0))
+	inst.callStack[1] = uint64(uint32(a1))
+	inst.callStack[2] = uint64(uint32(a2))
+	inst.callStack[3] = uint64(uint32(a3))
+	inst.callStack[4] = uint64(uint32(a4))
+	inst.callStack[5] = uint64(uint32(a5))
+	inst.callStack[6] = uint64(uint32(a6))
+	inst.callStack[7] = uint64(uint32(a7))
+	if err := inst.CallWithStack(ctx, fn, inst.callStack[:8]); err != nil {
 		return 0, err
 	}
 	return int32(inst.callStack[0]), nil

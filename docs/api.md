@@ -2,6 +2,19 @@
 
 ## Root Module: `github.com/thesyncim/vibedb-wasm` (package `wasmext`)
 
+### Extension ABI v1 (`VDBX`)
+
+`LoadExtension(ctx, wasmBytes, cfg, poolCfg) (*Extension, error)` compiles a self-describing WebAssembly module, pre-warms its bounded `InstancePool`, and reads the `VDBX` manifest once:
+
+- `(*Extension).Info() ExtensionInfo`, `Ops() []*Op`, `Op(name string) (*Op, bool)`, `Call(ctx, opName, args...) (Value, error)`, `Close(ctx)`, `Drain(ctx)`
+- `(*Op).Call(ctx, args...) (Value, error)` — single-row typed call across all 8 `ColType` values (`ColI64`, `ColF64`, `ColF32`, `ColBool`, `ColText`, `ColBytes`, `ColJSON`, `ColVecF32`), NULLs, and `*GuestError`
+- `(*Op).EvalBatch(ctx, in *Batch, out *Batch) error` — universal multi-arg mixed-type batch & TVF execution (`out.RowMap`) with constant-column broadcast and NULL bitsets
+- Zero-alloc typed batch fast paths: `EvalI64`, `EvalF64`, `EvalF32`, `EvalI64Binary`, `EvalF64Binary`, `EvalBytes`, `EvalBytesToBool`, `EvalBytesToI64`, `EvalBytesToF64`, `EvalVecPairF32`
+- Stateful mergeable aggregates: `(*Op).NewAggregate(ctx) (*AggregateHandle, error)` with `Reset`, `Step`, `Merge`, `Finalize`, and serializable `StateBytes()`
+- Safe host capabilities: `Config.HostCaps []HostCap` and `StaticKV(name, entries)`
+
+See [Operations Cookbook](operations.md) and [Extension ABI v1 Spec](abi.md).
+
 ### Constants
 
 | Constant | Value | Description |
@@ -100,5 +113,7 @@ Importing `_ "github.com/thesyncim/vibedb-wasm/vibedbdriver"` calls `Register()`
 | `Runtime` | `type Runtime struct{}` | Adapter implementing `driver.WASMRuntime` |
 | `NewRuntime` | `func NewRuntime() *Runtime` | Returns the zero-size singleton `*Runtime` (0 allocs) |
 | `Register` | `func Register()` | Installs `NewRuntime()` via `driver.RegisterWASMRuntime` |
+| `DescribeWASM` | `func DescribeWASM(ctx, wasmBytes) (ExtensionInfo, []OpInfo, error)` | Inspects a `VDBX` manifest without modifying `db` |
+| `RegisterSQL` | `func RegisterSQL(db, wasmBytes, specs...) error` | Base64-encodes and registers `CREATE OR REPLACE FUNCTION` bindings cleanly |
 
 `vibedbdriver` compiles cleanly both with and without `-tags nowasm`.

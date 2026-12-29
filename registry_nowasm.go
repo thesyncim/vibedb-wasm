@@ -73,6 +73,7 @@ type Config struct {
 	DisableHostSIMD    bool
 	DeterministicSeed  uint64
 	ClockNowNanos      func(clockID uint32) uint64
+	HostCaps           []HostCap
 	ForceInterpreter   bool
 }
 
