@@ -17,6 +17,7 @@ import (
 
 	wasmext "github.com/thesyncim/vibedb-wasm"
 	"github.com/thesyncim/vibedb-wasm/vibedbdriver"
+	"github.com/thesyncim/vibedb/ext"
 	"github.com/thesyncim/vibedb/sql/driver"
 )
 
@@ -634,4 +635,216 @@ func TestWarmZeroAlloc(t *testing.T) {
 			panic(err)
 		}
 	})
+}
+
+func TestVDBXExtensionModuleAndBatchRunner(t *testing.T) {
+	ctx := context.Background()
+	rt := vibedbdriver.NewRuntime()
+
+	piiRaw, err := os.ReadFile(filepath.Join("..", "examples", "pii-guard", "wasm", "pii_guard.wasm"))
+	if err != nil {
+		t.Fatalf("read pii_guard.wasm: %v", err)
+	}
+	mod, err := rt.Compile(ctx, piiRaw, driver.WASMRuntimeConfig{})
+	if err != nil {
+		t.Fatalf("compile pii_guard.wasm: %v", err)
+	}
+	defer func() { _ = mod.Close(ctx) }()
+
+	extMod, ok := mod.(driver.WASMExtensionModule)
+	if !ok {
+		t.Fatalf("compiled module %T does not implement driver.WASMExtensionModule", mod)
+	}
+	if !extMod.HasExtensionOp("luhn_valid") || !extMod.HasExtensionOp("extract_domain") || !extMod.HasExtensionOp("redact_pii") {
+		t.Fatal("expected pii_guard.wasm to expose luhn_valid, extract_domain, and redact_pii")
+	}
+	if extMod.HasExtensionOp("does_not_exist") {
+		t.Fatal("expected HasExtensionOp(does_not_exist) == false")
+	}
+
+	spec, found := extMod.ExtensionOp("luhn_valid")
+	if !found || spec.Kind != "scalar" || !spec.Strict || spec.ResultType != "BOOLEAN" || len(spec.ParamTypes) != 1 || spec.ParamTypes[0] != "TEXT" {
+		t.Fatalf("unexpected luhn_valid spec: found=%v spec=%+v", found, spec)
+	}
+	// Mutating returned ParamTypes must not affect subsequent calls.
+	spec.ParamTypes[0] = "MUTATED"
+	spec2, _ := extMod.ExtensionOp("luhn_valid")
+	if spec2.ParamTypes[0] != "TEXT" {
+		t.Fatalf("ExtensionOp leaked mutable ParamTypes slice: %+v", spec2)
+	}
+
+	// Verify table op is declared in manifest.
+	tvfSpec, found := extMod.ExtensionOp("extract_pii_tokens")
+	if !found || tvfSpec.Kind != "table" {
+		t.Fatalf("unexpected extract_pii_tokens spec: found=%v spec=%+v", found, tvfSpec)
+	}
+
+	// Exercise WASMOpRunner.Call and WASMOpBatchRunner methods.
+	luhnRunner, err := extMod.NewOpRunner(ctx, "luhn_valid", driver.WASMRuntimeConfig{MaxInstances: 4, Prewarm: 2})
+	if err != nil {
+		t.Fatalf("NewOpRunner luhn_valid: %v", err)
+	}
+	defer luhnRunner.Close()
+	luhnBatch, ok := luhnRunner.(driver.WASMOpBatchRunner)
+	if !ok {
+		t.Fatalf("op runner %T does not implement driver.WASMOpBatchRunner", luhnRunner)
+	}
+
+	var dst []byte
+	out, kind, isNull, err := luhnRunner.Call(ctx, []ext.Arg{ext.TextArg([]byte("4532-0151-1283-0366"))}, dst)
+	if err != nil || isNull || kind != ext.KindBool || !ext.DecodeBool(out) {
+		t.Fatalf("luhn_valid Call(valid) = (out=%v, kind=%s, isNull=%v, err=%v)", out, kind, isNull, err)
+	}
+	out, kind, isNull, err = luhnRunner.Call(ctx, []ext.Arg{ext.NullArg()}, dst)
+	if err != nil || !isNull || kind != ext.KindBool {
+		t.Fatalf("luhn_valid Call(NULL) = (out=%v, kind=%s, isNull=%v, err=%v)", out, kind, isNull, err)
+	}
+
+	inData := []byte("4532-0151-1283-0366nope")
+	inOff := []uint32{0, 19, 23}
+	gotBools := make([]bool, 2)
+	if err := luhnBatch.EvalBytesToBool(ctx, inData, inOff, gotBools); err != nil {
+		t.Fatalf("EvalBytesToBool: %v", err)
+	}
+	if !gotBools[0] || gotBools[1] {
+		t.Fatalf("EvalBytesToBool = %v, want [true false]", gotBools)
+	}
+
+	// Register all scalar ops via RegisterExtension and query them through VibeDB SQL.
+	db, err := stdsql.Open("vibedb", filepath.Join(t.TempDir(), "vdbx_ext.db"))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer db.Close()
+	if err := vibedbdriver.RegisterExtension(db, piiRaw); err != nil {
+		t.Fatalf("RegisterExtension: %v", err)
+	}
+	var dom, red, aud string
+	var luhn bool
+	if err := db.QueryRow(`SELECT extract_domain('Bob <bob@Acme.ORG>'), luhn_valid('4532-0151-1283-0366'), redact_pii('email bob@acme.org'), redact_pii_mode('email bob@acme.org', 'audit')`).
+		Scan(&dom, &luhn, &red, &aud); err != nil {
+		t.Fatalf("VDBX SQL query: %v", err)
+	}
+	if dom != "acme.org" || !luhn || red != "email b***@acme.org" || aud != "pii_count=1" {
+		t.Fatalf("got (%q, %v, %q, %q)", dom, luhn, red, aud)
+	}
+
+	if !isRaceEnabled() {
+		// Verify warm zero-alloc on opRunnerAdapter.Call and EvalBytesToBool.
+		redactRunner, err := extMod.NewOpRunner(ctx, "redact_pii", driver.WASMRuntimeConfig{MaxInstances: 4, Prewarm: 2})
+		if err != nil {
+			t.Fatalf("NewOpRunner redact_pii: %v", err)
+		}
+		defer redactRunner.Close()
+		argLuhn := []ext.Arg{ext.TextArg([]byte("4532-0151-1283-0366"))}
+		argRed := []ext.Arg{ext.TextArg([]byte("email bob@acme.org"))}
+		buf := make([]byte, 0, 128)
+		for range 5 {
+			_, _, _, _ = luhnRunner.Call(ctx, argLuhn, buf[:0])
+			_, _, _, _ = redactRunner.Call(ctx, argRed, buf[:0])
+			_ = luhnBatch.EvalBytesToBool(ctx, inData, inOff, gotBools)
+		}
+		if allocs := testing.AllocsPerRun(100, func() {
+			if _, _, _, err := luhnRunner.Call(ctx, argLuhn, buf[:0]); err != nil {
+				panic(err)
+			}
+		}); allocs != 0 {
+			t.Fatalf("opRunner.Call(luhn_valid) allocated %.2f allocs/op, want 0", allocs)
+		}
+		if allocs := testing.AllocsPerRun(100, func() {
+			if _, _, _, err := redactRunner.Call(ctx, argRed, buf[:0]); err != nil {
+				panic(err)
+			}
+		}); allocs != 0 {
+			t.Fatalf("opRunner.Call(redact_pii) allocated %.2f allocs/op, want 0", allocs)
+		}
+		if allocs := testing.AllocsPerRun(100, func() {
+			if err := luhnBatch.EvalBytesToBool(ctx, inData, inOff, gotBools); err != nil {
+				panic(err)
+			}
+		}); allocs != 0 {
+			t.Fatalf("opRunner.EvalBytesToBool allocated %.2f allocs/op, want 0", allocs)
+		}
+	}
+}
+
+func TestVDBXNumericBatchZeroAlloc(t *testing.T) {
+	ctx := context.Background()
+	rt := vibedbdriver.NewRuntime()
+
+	raw, err := os.ReadFile(filepath.Join("..", "examples", "fraud-pricing", "fraud_pricing_v1.wasm"))
+	if err != nil {
+		t.Fatalf("read fraud_pricing_v1.wasm: %v", err)
+	}
+	mod, err := rt.Compile(ctx, raw, driver.WASMRuntimeConfig{})
+	if err != nil {
+		t.Fatalf("compile fraud_pricing_v1.wasm: %v", err)
+	}
+	defer func() { _ = mod.Close(ctx) }()
+
+	extMod, ok := mod.(driver.WASMExtensionModule)
+	if !ok {
+		t.Fatalf("compiled module %T does not implement driver.WASMExtensionModule", mod)
+	}
+	opRunner, err := extMod.NewOpRunner(ctx, "risk_score_bps", driver.WASMRuntimeConfig{MaxInstances: 4, Prewarm: 2})
+	if err != nil {
+		t.Fatalf("NewOpRunner risk_score_bps: %v", err)
+	}
+	defer opRunner.Close()
+	opBatch := opRunner.(driver.WASMOpBatchRunner)
+
+	feeRunner, err := extMod.NewOpRunner(ctx, "tiered_fee_cents", driver.WASMRuntimeConfig{MaxInstances: 4, Prewarm: 2})
+	if err != nil {
+		t.Fatalf("NewOpRunner tiered_fee_cents: %v", err)
+	}
+	defer feeRunner.Close()
+	feeBatch := feeRunner.(driver.WASMOpBatchRunner)
+
+	amts := []int64{100, 5000, 20000}
+	vels := []int64{1, 5, 12}
+	risks := make([]int64, len(amts))
+	fees := make([]int64, len(amts))
+	if err := opBatch.EvalI64Binary(ctx, amts, vels, risks); err != nil {
+		t.Fatalf("EvalI64Binary: %v", err)
+	}
+	if err := feeBatch.EvalI64(ctx, amts, fees); err != nil {
+		t.Fatalf("EvalI64: %v", err)
+	}
+	if !isRaceEnabled() {
+		for range 5 {
+			_ = opBatch.EvalI64Binary(ctx, amts, vels, risks)
+			_ = feeBatch.EvalI64(ctx, amts, fees)
+		}
+		if allocs := testing.AllocsPerRun(100, func() {
+			if err := opBatch.EvalI64Binary(ctx, amts, vels, risks); err != nil {
+				panic(err)
+			}
+		}); allocs != 0 {
+			t.Fatalf("opRunner.EvalI64Binary allocated %.2f allocs/op, want 0", allocs)
+		}
+		if allocs := testing.AllocsPerRun(100, func() {
+			if err := feeBatch.EvalI64(ctx, amts, fees); err != nil {
+				panic(err)
+			}
+		}); allocs != 0 {
+			t.Fatalf("opRunner.EvalI64 allocated %.2f allocs/op, want 0", allocs)
+		}
+	}
+
+	// Verify RegisterExtension works on fraud_pricing_v1.wasm via SQL (skipping aggregate op).
+	db, err := stdsql.Open("vibedb", filepath.Join(t.TempDir(), "fraud.db"))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer db.Close()
+	if err := vibedbdriver.RegisterExtension(db, raw); err != nil {
+		t.Fatalf("RegisterExtension(fraud_pricing): %v", err)
+	}
+	var score, fee int64
+	if err := db.QueryRow(`SELECT risk_score_bps(5000, 5), tiered_fee_cents(5000)`).Scan(&score, &fee); err != nil {
+		t.Fatalf("SQL risk_score_bps/tiered_fee_cents: %v", err)
+	}
+	if score != risks[1] || fee != fees[1] {
+		t.Fatalf("SQL = (%d, %d), batch = (%d, %d)", score, fee, risks[1], fees[1])
+	}
 }

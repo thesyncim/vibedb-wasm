@@ -153,13 +153,69 @@ func TestPIIGuardSQLEndToEnd(t *testing.T) {
 	if err := seedTickets(db); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	var redacted string
-	if err := db.QueryRow(`SELECT redact_pii(body) FROM support_tickets WHERE id = 1`).Scan(&redacted); err != nil {
+
+	// Verify luhn_valid (BOOLEAN), extract_domain (TEXT), and redact_pii (TEXT)
+	// all execute natively from the single pii_guard.wasm module via VibeDB SQL.
+	type wantRow struct {
+		id       int64
+		domain   string
+		luhn     bool
+		redacted string
+	}
+	wants := []wantRow{
+		{1, "acme.com", true, "Charge failed on Visa ****-****-****-0366; receipt sent to j***@acme.com."},
+		{2, "payments.example.org", false, "Order 9999-8888-7777-6666 declined. Escalate with SSN ***-**-6789."},
+		{3, "cloud-ops.io", false, "Auth header: Bearer [REDACTED] and key sk_[REDACTED]."},
+		{4, "fintech.dev", true, "Amex **** ****** *0005 and Mastercard **** **** **** 9903 both flagged for review."},
+		{5, "", false, "Invoice #4532-0151-1283-0367 shipped cleanly — café résumé."},
+	}
+	rows, err := db.Query(`SELECT id, extract_domain(contact), luhn_valid(body), redact_pii(body) FROM support_tickets ORDER BY id`)
+	if err != nil {
 		t.Fatalf("query: %v", err)
 	}
-	want := "Charge failed on Visa ****-****-****-0366; receipt sent to j***@acme.com."
-	if redacted != want {
-		t.Fatalf("SQL redact_pii = %q, want %q", redacted, want)
+	defer rows.Close()
+	i := 0
+	for rows.Next() {
+		var id int64
+		var domain, redacted string
+		var luhn bool
+		if err := rows.Scan(&id, &domain, &luhn, &redacted); err != nil {
+			t.Fatalf("scan: %v", err)
+		}
+		if i >= len(wants) {
+			t.Fatalf("unexpected extra row id=%d", id)
+		}
+		w := wants[i]
+		if id != w.id || domain != w.domain || luhn != w.luhn || redacted != w.redacted {
+			t.Fatalf("row %d:\n got: id=%d domain=%q luhn=%v redacted=%q\nwant: id=%d domain=%q luhn=%v redacted=%q",
+				i, id, domain, luhn, redacted, w.id, w.domain, w.luhn, w.redacted)
+		}
+		i++
+	}
+	if i != len(wants) {
+		t.Fatalf("got %d rows, want %d", i, len(wants))
+	}
+
+	// Verify multi-arg scalar op (redact_pii_mode) and structured error propagation.
+	var audit string
+	if err := db.QueryRow(`SELECT redact_pii_mode(body, 'audit') FROM support_tickets WHERE id = 1`).Scan(&audit); err != nil {
+		t.Fatalf("redact_pii_mode audit: %v", err)
+	}
+	if audit != "pii_count=2" {
+		t.Fatalf("redact_pii_mode audit = %q, want pii_count=2", audit)
+	}
+	if err := db.QueryRow(`SELECT redact_pii_mode(body, 'bogus') FROM support_tickets WHERE id = 1`).Scan(&audit); err == nil || !strings.Contains(err.Error(), "unknown redact mode") {
+		t.Fatalf("expected structured guest error for bogus mode, got %v", err)
+	}
+
+	// Verify NULL propagation across STRICT VDBX ops in SQL.
+	var nullDom, nullRed sql.NullString
+	var nullLuhn sql.NullBool
+	if err := db.QueryRow(`SELECT extract_domain(NULL), luhn_valid(NULL), redact_pii(NULL)`).Scan(&nullDom, &nullLuhn, &nullRed); err != nil {
+		t.Fatalf("NULL query: %v", err)
+	}
+	if nullDom.Valid || nullLuhn.Valid || nullRed.Valid {
+		t.Fatalf("expected all NULLs, got domain=%+v luhn=%+v redacted=%+v", nullDom, nullLuhn, nullRed)
 	}
 }
 

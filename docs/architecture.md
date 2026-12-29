@@ -97,10 +97,11 @@ The same `archsimd` dispatch also accelerates `packI64ToLE`/`unpackLEToI64`, `pa
 Application
   └─ import _ "github.com/thesyncim/vibedb-wasm/vibedbdriver"
        └─ init() -> Register() -> driver.RegisterWASMRuntime(NewRuntime())
-            ├─ *Runtime            implements driver.WASMRuntime
-            ├─ *moduleAdapter      implements driver.WASMModule
-            ├─ *batchRunnerAdapter implements driver.WASMBatchRunner (all 8 kernels)
+            ├─ *Runtime             implements driver.WASMRuntime
+            ├─ *moduleAdapter       implements driver.WASMExtensionModule (+ driver.WASMModule)
+            ├─ *opRunnerAdapter     implements driver.WASMOpBatchRunner (+ driver.WASMOpRunner)
+            ├─ *batchRunnerAdapter  implements driver.WASMBatchRunner (all 8 classic kernels)
             └─ *scalarRunnerAdapter implements driver.WASMScalarRunner (CallI64/F64/I32/WithStack)
 ```
 
-`Compile` resolves `mod.ResolveBatchHandles()` once so `HasBatchExport` is a zero-allocation handle validity check. Every batch and scalar runner call delegates directly to `*wasmext.BatchRunner` or a pooled `*wasmext.Instance`, keeping warm execution at `0 B/op, 0 allocs/op`.
+`Compile` resolves `mod.ResolveBatchHandles()` once and, for self-describing `VDBX` Extension ABI v1 modules, reads the manifest once so both `HasBatchExport` and `HasExtensionOp`/`ExtensionOp` are lock-free lookups. `RegisterExtension(db, wasmBytes)` registers all scalar ops declared by a `VDBX` module in a single call. Every extension, batch, and scalar runner delegates directly to `*wasmext.Op`, `*wasmext.BatchRunner`, or a pooled `*wasmext.Instance`, keeping warm execution at `0 B/op, 0 allocs/op`.

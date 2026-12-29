@@ -3,7 +3,7 @@ module github.com/thesyncim/vibedb-wasm/vibedbdriver
 go 1.27
 
 require (
-	github.com/thesyncim/vibedb v0.0.0-20261228221810-4a2e9dfd2ae1
+	github.com/thesyncim/vibedb v0.0.0-20261229003159-819204392331
 	github.com/thesyncim/vibedb-wasm v0.3.0
 )
 

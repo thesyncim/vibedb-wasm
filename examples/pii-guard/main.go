@@ -51,14 +51,7 @@ var sampleTickets = []ticketRow{
 }
 
 func registerPIIGuardFunctions(db *sql.DB) error {
-	return vibedbdriver.RegisterSQL(db, piiGuardWASM,
-		vibedbdriver.SQLFuncSpec{
-			Name:       "redact_pii",
-			ParamTypes: []string{"TEXT"},
-			ReturnType: "TEXT",
-			Symbol:     wasmext.ExportEvalBytesBatch,
-		},
-	)
+	return vibedbdriver.RegisterExtension(db, piiGuardWASM)
 }
 
 func seedTickets(db *sql.DB) error {
@@ -142,18 +135,20 @@ func main() {
 		log.Fatalf("seed tickets: %v", err)
 	}
 
-	fmt.Println("\n=== VibeDB SQL: redact_pii(body) ===")
-	rows, err := db.Query(`SELECT id, redact_pii(body) FROM support_tickets ORDER BY id`)
+	fmt.Println("\n=== VibeDB SQL (single pii_guard.wasm): extract_domain, luhn_valid, redact_pii ===")
+	rows, err := db.Query(`SELECT id, extract_domain(contact), luhn_valid(body), redact_pii(body) FROM support_tickets ORDER BY id`)
 	if err != nil {
 		log.Fatalf("query redacted: %v", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var id int64
+		var domain string
+		var validCard bool
 		var after string
-		if err := rows.Scan(&id, &after); err != nil {
+		if err := rows.Scan(&id, &domain, &validCard, &after); err != nil {
 			log.Fatalf("scan redacted: %v", err)
 		}
-		fmt.Printf("[#%d] %s\n", id, after)
+		fmt.Printf("[#%d] domain=%-20s luhn=%-5v %s\n", id, domain, validCard, after)
 	}
 }

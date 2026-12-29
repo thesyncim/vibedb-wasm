@@ -71,7 +71,7 @@ func setup(db *sql.DB, wasmBytes []byte) error {
 ```sh
 go get github.com/thesyncim/vibedb-wasm@v0.3.0
 go get github.com/thesyncim/vibedb-wasm/guest@v0.3.0         # TinyGo guest SDK (zero deps)
-go get github.com/thesyncim/vibedb-wasm/vibedbdriver@v0.3.0  # VibeDB SQL adapter
+go get github.com/thesyncim/vibedb-wasm/vibedbdriver@v0.3.1  # VibeDB SQL adapter (VDBX Extension ABI v1)
 ```
 
 ## Measured Benchmarks (Apple M4 Max, `darwin/arm64`, Go 1.27.0, TinyGo 0.41.1, `GOEXPERIMENT=simd`)

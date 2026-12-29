@@ -14,8 +14,8 @@ github.com/stretchr/testify v1.11.1 h1:7s2iGBzp5EwR7/aIZr8ao5+dra3wiQyKjjFuvgVKu
 github.com/stretchr/testify v1.11.1/go.mod h1:wZwfW3scLgRK+23gO65QZefKpKQRnfz6sD981Nm4B6U=
 github.com/tetratelabs/wazero v1.12.0 h1:DuWcpNu/FzgEXgGBDp8J1Spc+CWOvvtvVyjKlaZopYU=
 github.com/tetratelabs/wazero v1.12.0/go.mod h1:LvKtzl2RqO4gyF27BiXU+nKAjcV8f38U+kP/q2vgxh0=
-github.com/thesyncim/vibedb v0.0.0-20261228221810-4a2e9dfd2ae1 h1:lvuOJG3GjgU/wGSHJcwZ1ar76wnxQQUXysjw048CprQ=
-github.com/thesyncim/vibedb v0.0.0-20261228221810-4a2e9dfd2ae1/go.mod h1:6GX0rCeB+dg9iillb0wY+DSB8w/hKCb1J8V5dQS6kEE=
+github.com/thesyncim/vibedb v0.0.0-20261229003159-819204392331 h1:W88FKJ8dLCikr9Nj7e6ePc4KC83nS9BtRJY50LNccyU=
+github.com/thesyncim/vibedb v0.0.0-20261229003159-819204392331/go.mod h1:6GX0rCeB+dg9iillb0wY+DSB8w/hKCb1J8V5dQS6kEE=
 github.com/thesyncim/vibejson v0.11.1 h1:4OTWBxAhuIeGa07DjgPv3fX6Ee7tNBNVVMMi6/u9Yr4=
 github.com/thesyncim/vibejson v0.11.1/go.mod h1:G4TBr+6QraiYUM7Uk/yGu+G37rCM3lvqemndeNWQO6o=
 go.etcd.io/raft/v3 v3.7.0 h1:BGzlwx07bLv8PW6OU5HObuz1y4hlPZUXA07pM1mPUh4=
