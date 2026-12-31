@@ -4,7 +4,7 @@ go 1.27
 
 require (
 	github.com/thesyncim/vibedb v0.0.0-20261231195918-ba6a41a3309a
-	github.com/thesyncim/vibedb-ext v0.12.13
+	github.com/thesyncim/vibedb-ext v0.12.14
 	github.com/thesyncim/vibedb-wasm v0.3.0
 )
 
