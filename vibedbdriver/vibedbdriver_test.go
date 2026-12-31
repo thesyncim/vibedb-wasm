@@ -15,9 +15,9 @@ import (
 	"runtime/debug"
 	"testing"
 
+	"github.com/thesyncim/vibedb-ext"
 	wasmext "github.com/thesyncim/vibedb-wasm"
 	"github.com/thesyncim/vibedb-wasm/vibedbdriver"
-	"github.com/thesyncim/vibedb/ext"
 	"github.com/thesyncim/vibedb/sql/driver"
 )
 

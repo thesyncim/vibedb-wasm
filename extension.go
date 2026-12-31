@@ -187,6 +187,9 @@ func (e *Extension) readManifest(ctx context.Context, inst *Instance) (Extension
 		buf, _ := inst.mem.Read(outPtr, min(outCap, 256))
 		return ExtensionInfo{}, nil, decodeGuestError(n, "manifest", buf)
 	}
+	if uint32(n) > outCap {
+		return ExtensionInfo{}, nil, ErrOutOfBoundsMemory
+	}
 	buf, ok := inst.mem.Read(outPtr, uint32(n))
 	if !ok {
 		return ExtensionInfo{}, nil, ErrOutOfBoundsMemory
@@ -444,6 +447,23 @@ func writeColHeader(dst []byte, pos int, ct ColType, flags uint8, dataCount uint
 	binary.LittleEndian.PutUint32(dst[pos+4:pos+8], dataCount)
 }
 
+func validateOutFrameHeader(outMem []byte, wantRows int, wantType ColType, wantDataCount uint32, checkDataCount bool) error {
+	if len(outMem) < 16 {
+		return ErrGuestBatchFailure
+	}
+	if binary.LittleEndian.Uint32(outMem[0:4]) != uint32(wantRows) ||
+		binary.LittleEndian.Uint16(outMem[4:6]) != 1 ||
+		binary.LittleEndian.Uint16(outMem[6:8]) != 0 ||
+		ColType(outMem[8]) != wantType ||
+		outMem[9] != 0 {
+		return ErrGuestBatchFailure
+	}
+	if checkDataCount && binary.LittleEndian.Uint32(outMem[12:16]) != wantDataCount {
+		return ErrGuestBatchFailure
+	}
+	return nil
+}
+
 func (op *Op) checkUnaryResult(wantIn, wantOut ColType) error {
 	if op.info.Kind != OpScalar || len(op.info.Params) != 1 || len(op.info.Results) != 1 {
 		return fmt.Errorf("%w: op %q is not a unary scalar", ErrSignatureMismatch, op.info.Name)
@@ -512,12 +532,18 @@ func (op *Op) evalFixedUnary(
 			outBuf, _ := inst.mem.Read(outPtr, min(outCap, 512))
 			return decodeGuestError(written, op.info.Name, outBuf)
 		}
+		if uint32(written) > outCap {
+			return ErrOutOfBoundsMemory
+		}
 		if int(written) < 16+byteLen {
 			return ErrGuestBatchFailure
 		}
 		outMem, ok := inst.mem.Read(outPtr, uint32(written))
 		if !ok {
 			return ErrOutOfBoundsMemory
+		}
+		if err := validateOutFrameHeader(outMem, n, outType, uint32(n), true); err != nil {
+			return err
 		}
 		unpack(outMem[16:16+byteLen], off, n)
 		off += n
@@ -621,12 +647,18 @@ func (op *Op) evalFixedBinary(
 			outBuf, _ := inst.mem.Read(outPtr, min(outCap, 512))
 			return decodeGuestError(written, op.info.Name, outBuf)
 		}
+		if uint32(written) > outCap {
+			return ErrOutOfBoundsMemory
+		}
 		if int(written) < 16+byteLen {
 			return ErrGuestBatchFailure
 		}
 		outMem, ok := inst.mem.Read(outPtr, uint32(written))
 		if !ok {
 			return ErrOutOfBoundsMemory
+		}
+		if err := validateOutFrameHeader(outMem, n, colType, uint32(n), true); err != nil {
+			return err
 		}
 		unpack(outMem[16:16+byteLen], off, n)
 		off += n
@@ -752,6 +784,9 @@ func (op *Op) EvalBytes(ctx context.Context, inData []byte, inOffsets []uint32, 
 		outBuf, _ := inst.mem.Read(outPtr, min(outCap, 512))
 		return nil, nil, decodeGuestError(written, op.info.Name, outBuf)
 	}
+	if uint32(written) > outCap {
+		return nil, nil, ErrOutOfBoundsMemory
+	}
 	if int(written) < 16+inOffBytes {
 		return nil, nil, ErrGuestBatchFailure
 	}
@@ -759,10 +794,17 @@ func (op *Op) EvalBytes(ctx context.Context, inData []byte, inOffsets []uint32, 
 	if !ok {
 		return nil, nil, ErrOutOfBoundsMemory
 	}
-	outDataLen := int(binary.LittleEndian.Uint32(outMem[12:16]))
-	if 16+inOffBytes+outDataLen > int(written) || outDataLen > len(dstData) {
+	if err := validateOutFrameHeader(outMem, count, op.info.Results[0].Type, 0, false); err != nil {
+		return nil, nil, err
+	}
+	outDataLenU := uint64(binary.LittleEndian.Uint32(outMem[12:16]))
+	if uint64(16)+uint64(inOffBytes)+outDataLenU > uint64(written) {
+		return nil, nil, ErrGuestBatchFailure
+	}
+	if outDataLenU > uint64(len(dstData)) {
 		return nil, nil, ErrOutputBufferTooSmall
 	}
+	outDataLen := int(outDataLenU)
 	prevOut := uint32(0)
 	for i := 0; i <= count; i++ {
 		v := binary.LittleEndian.Uint32(outMem[16+i*4 : 20+i*4])
@@ -843,12 +885,18 @@ func (op *Op) evalBytesToFixed(ctx context.Context, inData []byte, inOffsets []u
 		outBuf, _ := inst.mem.Read(outPtr, min(outCap, 512))
 		return decodeGuestError(written, op.info.Name, outBuf)
 	}
+	if uint32(written) > outCap {
+		return ErrOutOfBoundsMemory
+	}
 	if int(written) < outNeed {
 		return ErrGuestBatchFailure
 	}
 	outMem, ok := inst.mem.Read(outPtr, uint32(written))
 	if !ok {
 		return ErrOutOfBoundsMemory
+	}
+	if err := validateOutFrameHeader(outMem, count, wantOut, uint32(count), true); err != nil {
+		return err
 	}
 	unpack(outMem[16:outNeed], count)
 	return nil
@@ -948,12 +996,18 @@ func (op *Op) EvalVecPairF32(ctx context.Context, a, b []float32) (float32, erro
 		outBuf, _ := inst.mem.Read(outPtr, min(outCap, 512))
 		return 0, decodeGuestError(written, op.info.Name, outBuf)
 	}
+	if uint32(written) > outCap {
+		return 0, ErrOutOfBoundsMemory
+	}
 	if written < 20 {
 		return 0, ErrGuestBatchFailure
 	}
 	outMem, ok := inst.mem.Read(outPtr, 20)
 	if !ok {
 		return 0, ErrOutOfBoundsMemory
+	}
+	if err := validateOutFrameHeader(outMem, 1, ColF32, 1, true); err != nil {
+		return 0, err
 	}
 	return math.Float32frombits(binary.LittleEndian.Uint32(outMem[16:20])), nil
 }
@@ -1156,6 +1210,9 @@ func (h *AggregateHandle) Finalize(ctx context.Context) (Value, error) {
 	if written < 0 {
 		outBuf, _ := inst.mem.Read(outPtr, min(outCap, 512))
 		return Value{}, decodeGuestError(written, h.op.info.Name, outBuf)
+	}
+	if uint32(written) > outCap {
+		return Value{}, ErrOutOfBoundsMemory
 	}
 	outBuf, ok := inst.mem.Read(outPtr, uint32(written))
 	if !ok {

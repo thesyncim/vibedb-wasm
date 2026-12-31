@@ -143,7 +143,7 @@ func RunClassicBytes(opName string, inDataPtr, inOffsetsPtr, count, outDataPtr, 
 	if op == nil || op.fnBytes == nil || count < 0 || outCap < 0 {
 		return ErrCodeInvalidArg
 	}
-	offBytes := int64(count+1) * 4
+	offBytes := (int64(count) + 1) * 4
 	if offBytes > int64(len(arena)) {
 		return ErrCodeInvalidArg
 	}
@@ -164,6 +164,9 @@ func RunClassicBytes(opName string, inDataPtr, inOffsetsPtr, count, outDataPtr, 
 		return 0
 	}
 	totalIn := binary.LittleEndian.Uint32(arena[inOffBase+int(count)*4 : inOffBase+int(count)*4+4])
+	if uint64(totalIn) > uint64(len(arena)) {
+		return ErrCodeInvalidArg
+	}
 	inDataBase, ok := validClassicSpan(inDataPtr, int32(totalIn))
 	if !ok {
 		return ErrCodeInvalidArg
