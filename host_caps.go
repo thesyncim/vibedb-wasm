@@ -94,7 +94,7 @@ func (d *hostCapDispatch) call(ctx context.Context, mod api.Module, stack []uint
 		stack[0] = encodeStatus(GuestErrFault)
 		return
 	}
-	if n < 0 || uint32(n) > respCap {
+	if n < 0 || uint64(n) > uint64(respCap) {
 		writeHostCapErr(respBytes, "host capability returned invalid length")
 		stack[0] = encodeStatus(GuestErrFault)
 		return

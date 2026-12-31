@@ -86,24 +86,47 @@ func encodeManifest(out []byte) int32 {
 	return int32(pos)
 }
 
+func alignUp64(v, align uint64) uint64 {
+	return (v + align - 1) &^ (align - 1)
+}
+
+func validateVarOffsets(offs []byte, elemCount, dataCount uint64) bool {
+	prev := uint32(0)
+	for r := uint64(0); r <= elemCount; r++ {
+		i := int(r * 4)
+		cur := binary.LittleEndian.Uint32(offs[i : i+4])
+		if (r == 0 && cur != 0) || cur < prev || uint64(cur) > dataCount {
+			return false
+		}
+		prev = cur
+	}
+	return true
+}
+
 func decodeInputFrame(inPtr int32, inBuf []byte, views []inColView) (rowCount int, colCount int, ok bool) {
-	if len(inBuf) < 8 {
+	inLen := uint64(len(inBuf))
+	if inLen < 8 {
 		return 0, 0, false
 	}
-	rowCount = int(binary.LittleEndian.Uint32(inBuf[0:4]))
+	rowCountU := uint64(binary.LittleEndian.Uint32(inBuf[0:4]))
+	if rowCountU > uint64(math.MaxInt32) {
+		return 0, 0, false
+	}
+	rowCount = int(rowCountU)
 	colCount = int(binary.LittleEndian.Uint16(inBuf[4:6]))
 	if colCount > len(views) {
 		return 0, 0, false
 	}
-	pos := 8
+	pos := uint64(8)
 	for i := 0; i < colCount; i++ {
-		pos = alignUp(pos, 8)
-		if pos+8 > len(inBuf) {
+		pos = alignUp64(pos, 8)
+		if pos > inLen || 8 > inLen-pos {
 			return 0, 0, false
 		}
-		ct := ColType(inBuf[pos])
-		flags := inBuf[pos+1]
-		dataCount := int(binary.LittleEndian.Uint32(inBuf[pos+4 : pos+8]))
+		p := int(pos)
+		ct := ColType(inBuf[p])
+		flags := inBuf[p+1]
+		dataCountU := uint64(binary.LittleEndian.Uint32(inBuf[p+4 : p+8]))
 		pos += 8
 
 		v := &views[i]
@@ -114,62 +137,73 @@ func decodeInputFrame(inPtr int32, inBuf []byte, views []inColView) (rowCount in
 		v.vecData = nil
 		v.vecBase = 0
 
-		elemCount := rowCount
+		elemCount := rowCountU
 		if v.broadcast {
 			elemCount = 1
 		}
 		if flags&ColFlagHasNulls != 0 {
 			nullBytes := (elemCount + 7) / 8
-			if pos+nullBytes > len(inBuf) {
+			if nullBytes > inLen-pos {
 				return 0, 0, false
 			}
-			v.nulls = inBuf[pos : pos+nullBytes]
+			v.nulls = inBuf[int(pos):int(pos+nullBytes)]
 			pos += nullBytes
 		}
-		pos = alignUp(pos, 16)
+		pos = alignUp64(pos, 16)
+		if pos > inLen {
+			return 0, 0, false
+		}
 		switch ct {
 		case ColI64, ColF64:
-			byteLen := elemCount * 8
-			if dataCount != elemCount || pos+byteLen > len(inBuf) {
+			if dataCountU != elemCount || elemCount > (inLen-pos)/8 {
 				return 0, 0, false
 			}
-			v.data = inBuf[pos : pos+byteLen]
+			byteLen := elemCount * 8
+			v.data = inBuf[int(pos):int(pos+byteLen)]
 			pos += byteLen
 		case ColF32:
-			byteLen := elemCount * 4
-			if dataCount != elemCount || pos+byteLen > len(inBuf) {
+			if dataCountU != elemCount || elemCount > (inLen-pos)/4 {
 				return 0, 0, false
 			}
-			v.data = inBuf[pos : pos+byteLen]
+			byteLen := elemCount * 4
+			v.data = inBuf[int(pos):int(pos+byteLen)]
 			pos += byteLen
 		case ColBool:
-			if dataCount != elemCount || pos+elemCount > len(inBuf) {
+			if dataCountU != elemCount || elemCount > inLen-pos {
 				return 0, 0, false
 			}
-			v.data = inBuf[pos : pos+elemCount]
+			v.data = inBuf[int(pos):int(pos+elemCount)]
 			pos += elemCount
 		case ColText, ColBytes, ColJSON:
 			offBytes := (elemCount + 1) * 4
-			if pos+offBytes+dataCount > len(inBuf) {
+			if offBytes > inLen-pos || dataCountU > inLen-pos-offBytes {
 				return 0, 0, false
 			}
-			v.offs = inBuf[pos : pos+offBytes]
+			offs := inBuf[int(pos):int(pos+offBytes)]
+			if !validateVarOffsets(offs, elemCount, dataCountU) {
+				return 0, 0, false
+			}
+			v.offs = offs
 			pos += offBytes
-			v.data = inBuf[pos : pos+dataCount]
-			pos += dataCount
+			v.data = inBuf[int(pos):int(pos+dataCountU)]
+			pos += dataCountU
 		case ColVecF32:
 			offBytes := (elemCount + 1) * 4
-			if pos+offBytes > len(inBuf) {
+			if offBytes > inLen-pos {
 				return 0, 0, false
 			}
-			v.offs = inBuf[pos : pos+offBytes]
+			offs := inBuf[int(pos):int(pos+offBytes)]
+			if !validateVarOffsets(offs, elemCount, dataCountU) {
+				return 0, 0, false
+			}
+			v.offs = offs
 			pos += offBytes
-			pos = alignUp(pos, 16)
-			byteLen := dataCount * 4
-			if pos+byteLen > len(inBuf) {
+			pos = alignUp64(pos, 16)
+			if pos > inLen || dataCountU > (inLen-pos)/4 {
 				return 0, 0, false
 			}
-			v.vecData = inBuf[pos : pos+byteLen]
+			byteLen := dataCountU * 4
+			v.vecData = inBuf[int(pos):int(pos+byteLen)]
 			v.vecBase = inPtr + int32(pos)
 			pos += byteLen
 		default:
@@ -241,7 +275,7 @@ func dispatchInvoke(opID, inPtr int32, inBuf, outBuf []byte) int32 {
 
 	// Fast paths for unary/binary typed registrations (zero per-row overhead).
 	switch {
-	case op.fnI64 != nil && len(views[0].nulls) == 0:
+	case op.fnI64 != nil && len(views[0].nulls) == 0 && !views[0].broadcast:
 		need := 16 + rowCount*8
 		if need > len(outBuf) {
 			return ErrCodeOutputTooSmall
@@ -257,7 +291,7 @@ func dispatchInvoke(opID, inPtr int32, inBuf, outBuf []byte) int32 {
 		}
 		return int32(need)
 
-	case op.fnF64 != nil && len(views[0].nulls) == 0:
+	case op.fnF64 != nil && len(views[0].nulls) == 0 && !views[0].broadcast:
 		need := 16 + rowCount*8
 		if need > len(outBuf) {
 			return ErrCodeOutputTooSmall
@@ -273,7 +307,7 @@ func dispatchInvoke(opID, inPtr int32, inBuf, outBuf []byte) int32 {
 		}
 		return int32(need)
 
-	case op.fnF32 != nil && len(views[0].nulls) == 0:
+	case op.fnF32 != nil && len(views[0].nulls) == 0 && !views[0].broadcast:
 		need := 16 + rowCount*4
 		if need > len(outBuf) {
 			return ErrCodeOutputTooSmall
@@ -325,7 +359,7 @@ func dispatchInvoke(opID, inPtr int32, inBuf, outBuf []byte) int32 {
 		}
 		return int32(need)
 
-	case op.fnBytes != nil && len(views[0].nulls) == 0:
+	case op.fnBytes != nil && len(views[0].nulls) == 0 && !views[0].broadcast:
 		offBytes := (rowCount + 1) * 4
 		dataStart := 16 + offBytes
 		if dataStart > len(outBuf) {
@@ -350,7 +384,7 @@ func dispatchInvoke(opID, inPtr int32, inBuf, outBuf []byte) int32 {
 		writeOutColHeader(outBuf, 8, op.results[0].Type, 0, uint32(wPos))
 		return int32(dataStart + wPos)
 
-	case op.fnBytesToBool != nil && len(views[0].nulls) == 0:
+	case op.fnBytesToBool != nil && len(views[0].nulls) == 0 && !views[0].broadcast:
 		need := 16 + rowCount
 		if need > len(outBuf) {
 			return ErrCodeOutputTooSmall
@@ -371,7 +405,7 @@ func dispatchInvoke(opID, inPtr int32, inBuf, outBuf []byte) int32 {
 		}
 		return int32(need)
 
-	case op.fnBytesToI64 != nil && len(views[0].nulls) == 0:
+	case op.fnBytesToI64 != nil && len(views[0].nulls) == 0 && !views[0].broadcast:
 		need := 16 + rowCount*8
 		if need > len(outBuf) {
 			return ErrCodeOutputTooSmall
@@ -392,7 +426,7 @@ func dispatchInvoke(opID, inPtr int32, inBuf, outBuf []byte) int32 {
 		writeOutColHeader(outBuf, 8, ColI64, 0, uint32(rowCount))
 		return int32(need)
 
-	case op.fnBytesToF64 != nil && len(views[0].nulls) == 0:
+	case op.fnBytesToF64 != nil && len(views[0].nulls) == 0 && !views[0].broadcast:
 		need := 16 + rowCount*8
 		if need > len(outBuf) {
 			return ErrCodeOutputTooSmall
@@ -413,7 +447,7 @@ func dispatchInvoke(opID, inPtr int32, inBuf, outBuf []byte) int32 {
 		writeOutColHeader(outBuf, 8, ColF64, 0, uint32(rowCount))
 		return int32(need)
 
-	case op.fnVecPairF32 != nil && rowCount == 1 && len(views[0].nulls) == 0 && len(views[1].nulls) == 0:
+	case op.fnVecPairF32 != nil && rowCount == 1 && len(views[0].nulls) == 0 && len(views[1].nulls) == 0 && !views[0].broadcast && !views[1].broadcast:
 		if len(outBuf) < 20 {
 			return ErrCodeOutputTooSmall
 		}
@@ -607,6 +641,9 @@ func dispatchTable(op *opEntry, rowCount int, views []inColView, outBuf []byte) 
 		tvfEmitter.inputRow = uint32(i)
 		if err := op.fnTable(&tvfRow, &tvfEmitter); err != nil {
 			return failWithErr(outBuf, err)
+		}
+		if tvfEmitter.err != nil {
+			return failWithErr(outBuf, tvfEmitter.err)
 		}
 	}
 

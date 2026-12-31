@@ -150,12 +150,12 @@ func classifyWazeroError(ctx context.Context, err error) error {
 	var exitErr *sys.ExitError
 	if errors.As(err, &exitErr) {
 		code := exitErr.ExitCode()
-		if code == sys.ExitCodeContextCanceled || code == sys.ExitCodeDeadlineExceeded || ctx.Err() != nil {
+		if code == sys.ExitCodeContextCanceled || code == sys.ExitCodeDeadlineExceeded || (ctx != nil && ctx.Err() != nil) {
 			return &TrapError{Code: TrapCanceled, ExitCode: code, Cause: err}
 		}
 		return &TrapError{Code: TrapProcExit, ExitCode: code, Cause: err}
 	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || (ctx != nil && ctx.Err() != nil) {
 		return &TrapError{Code: TrapCanceled, Cause: err}
 	}
 	msg := err.Error()

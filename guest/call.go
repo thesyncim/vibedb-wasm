@@ -324,6 +324,10 @@ func (e *TableEmitter) Emit(vals ...any) error {
 // EmitBytesRow is a zero-boxing helper that emits a row directly from typed
 // values (avoiding interface allocations in hot TinyGo TVFs).
 func (e *TableEmitter) BeginRow() int {
+	if e.rowCount >= maxTVFRows {
+		e.err = ErrOutputTooSmall
+		return -1
+	}
 	r := e.rowCount
 	e.rowMap = append(e.rowMap, e.inputRow)
 	e.rowCount++
@@ -331,6 +335,9 @@ func (e *TableEmitter) BeginRow() int {
 }
 
 func (e *TableEmitter) SetI64(col int, v int64) error {
+	if e.err != nil {
+		return e.err
+	}
 	c := &e.cols[col]
 	if len(c.vals)+8 > cap(c.vals) {
 		return ErrOutputTooSmall
@@ -342,6 +349,9 @@ func (e *TableEmitter) SetI64(col int, v int64) error {
 }
 
 func (e *TableEmitter) SetF64(col int, v float64) error {
+	if e.err != nil {
+		return e.err
+	}
 	c := &e.cols[col]
 	if len(c.vals)+8 > cap(c.vals) {
 		return ErrOutputTooSmall
@@ -353,6 +363,9 @@ func (e *TableEmitter) SetF64(col int, v float64) error {
 }
 
 func (e *TableEmitter) SetBool(col int, v bool) error {
+	if e.err != nil {
+		return e.err
+	}
 	c := &e.cols[col]
 	if len(c.vals)+1 > cap(c.vals) {
 		return ErrOutputTooSmall
@@ -366,6 +379,9 @@ func (e *TableEmitter) SetBool(col int, v bool) error {
 }
 
 func (e *TableEmitter) SetBytes(col int, b []byte) error {
+	if e.err != nil {
+		return e.err
+	}
 	c := &e.cols[col]
 	if len(c.vals)+len(b) > cap(c.vals) {
 		return ErrOutputTooSmall
@@ -376,6 +392,9 @@ func (e *TableEmitter) SetBytes(col int, b []byte) error {
 }
 
 func (e *TableEmitter) SetString(col int, s string) error {
+	if e.err != nil {
+		return e.err
+	}
 	c := &e.cols[col]
 	if len(c.vals)+len(s) > cap(c.vals) {
 		return ErrOutputTooSmall

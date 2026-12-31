@@ -12,13 +12,15 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
+	"strings"
 	"sync"
 
+	"github.com/thesyncim/vibedb-ext"
 	wasmext "github.com/thesyncim/vibedb-wasm"
-	"github.com/thesyncim/vibedb/ext"
 	"github.com/thesyncim/vibedb/sql/driver"
 )
 
@@ -74,24 +76,75 @@ type SQLFuncSpec struct {
 	Symbol     string   // WASM export symbol (optional; defaults to Name)
 }
 
+func isValidSQLIdent(s string) bool {
+	if len(s) == 0 || len(s) > 128 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		isLetter := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+		isDigit := c >= '0' && c <= '9'
+		if i == 0 && !isLetter {
+			return false
+		}
+		if !isLetter && !isDigit {
+			return false
+		}
+	}
+	return true
+}
+
+func isValidSQLType(s string) bool {
+	switch strings.ToUpper(strings.TrimSpace(s)) {
+	case "BIGINT", "INT8", "INTEGER", "INT", "INT4", "SMALLINT", "INT2",
+		"DOUBLE", "DOUBLE PRECISION", "FLOAT8", "FLOAT", "REAL", "FLOAT4",
+		"BOOLEAN", "BOOL",
+		"TEXT", "VARCHAR", "CHAR",
+		"BYTEA", "BLOB",
+		"JSON", "JSONB",
+		"VECTOR",
+		"NUMERIC", "DECIMAL",
+		"DATE", "TIMESTAMP", "TIMESTAMPTZ", "UUID":
+		return true
+	default:
+		return false
+	}
+}
+
+func escapeSQLString(s string) string {
+	return strings.ReplaceAll(s, "'", "''")
+}
+
 // RegisterSQL registers one or more SQL functions from raw WASM bytes onto db
 // without manual base64 encoding or DDL string formatting.
 func RegisterSQL(db *sql.DB, wasmBytes []byte, specs ...SQLFuncSpec) error {
 	b64 := base64.StdEncoding.EncodeToString(wasmBytes)
 	for _, sp := range specs {
+		if !isValidSQLIdent(sp.Name) {
+			return fmt.Errorf("vibedbdriver: invalid SQL function name %q", sp.Name)
+		}
+		if !isValidSQLType(sp.ReturnType) {
+			return fmt.Errorf("vibedbdriver: invalid SQL return type %q for %s", sp.ReturnType, sp.Name)
+		}
 		params := ""
 		for i, pt := range sp.ParamTypes {
+			if !isValidSQLType(pt) {
+				return fmt.Errorf("vibedbdriver: invalid SQL parameter type %q for %s", pt, sp.Name)
+			}
 			if i > 0 {
 				params += ", "
 			}
-			params += fmt.Sprintf("a%d %s", i, pt)
+			params += fmt.Sprintf("a%d %s", i, strings.ToUpper(strings.TrimSpace(pt)))
 		}
 		symClause := ""
 		if sp.Symbol != "" {
-			symClause = fmt.Sprintf(" SYMBOL '%s'", sp.Symbol)
+			if strings.ContainsRune(sp.Symbol, 0) {
+				return fmt.Errorf("vibedbdriver: invalid NUL byte in symbol for %s", sp.Name)
+			}
+			symClause = fmt.Sprintf(" SYMBOL '%s'", escapeSQLString(sp.Symbol))
 		}
 		ddl := fmt.Sprintf("CREATE OR REPLACE FUNCTION %s(%s) RETURNS %s LANGUAGE wasm AS '%s'%s",
-			sp.Name, params, sp.ReturnType, b64, symClause)
+			sp.Name, params, strings.ToUpper(strings.TrimSpace(sp.ReturnType)), b64, symClause)
 		if _, err := db.Exec(ddl); err != nil {
 			return fmt.Errorf("vibedbdriver: register %s: %w", sp.Name, err)
 		}
@@ -441,7 +494,7 @@ func (o *opRunnerAdapter) Call(ctx context.Context, args []ext.Arg, dst []byte) 
 				var err error
 				for {
 					outData, outOffs, err = o.op.EvalBytes(ctx, inBytes, sc.inOff[:], sc.outBuf, sc.outOff[:])
-					if err == wasmext.ErrOutputBufferTooSmall && len(sc.outBuf) < 1<<20 {
+					if errors.Is(err, wasmext.ErrOutputBufferTooSmall) && len(sc.outBuf) < 1<<20 {
 						sc.outBuf = make([]byte, len(sc.outBuf)*2)
 						continue
 					}
