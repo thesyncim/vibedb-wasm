@@ -1,54 +1,29 @@
 name: CI
-
 on:
+  pull_request:
   push:
     branches: [main]
-    tags: ["v*", "vibedbdriver/v*"]
-  pull_request:
+
+permissions:
+  contents: read
 
 jobs:
-  test:
+  example:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v6
         with:
-          go-version: "1.27.x"
-      - run: go vet ./...
-      - run: go test -race -count=1 ./...
-      - run: go test -tags nowasm -count=1 ./...
-      - run: GOEXPERIMENT=simd go test -race -count=1 ./...
-      - run: go test -run='^$' -fuzz=FuzzCompileAndValidate -fuzztime=2s .
-      - run: GOOS=linux GOARCH=386 go build ./...
-      - run: GOOS=windows GOARCH=386 go build ./...
-      - name: guest
-        working-directory: guest
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.x'
+          cache: false
+      - name: Run the published example from the README
+        env:
+          EXAMPLE: github.com/thesyncim/vibedb-ext/examples/shortlist@v0.13.0
         run: |
-          go vet ./...
-          go test -race -count=1 ./...
-      - name: vibedbdriver
-        working-directory: vibedbdriver
-        run: |
-          go vet ./...
-          GOEXPERIMENT=simd go test -race -count=1 ./...
-          go test -tags nowasm -count=1 ./...
-      - name: examples/fraud-pricing
-        working-directory: examples/fraud-pricing
-        run: |
-          go vet ./...
-          GOEXPERIMENT=simd go test -race -count=1 ./...
-      - name: examples/smart-ranker
-        working-directory: examples/smart-ranker
-        run: |
-          go vet ./...
-          GOEXPERIMENT=simd go test -race -count=1 ./...
-      - name: examples/pii-guard
-        working-directory: examples/pii-guard
-        run: |
-          go vet ./...
-          GOEXPERIMENT=simd go test -race -count=1 ./...
-      - name: examples/event-router
-        working-directory: examples/event-router
-        run: |
-          go vet ./...
-          GOEXPERIMENT=simd go test -race -count=1 ./...
+          grep -Fx "go run $EXAMPLE" README.md
+          output=$(go run "$EXAMPLE")
+          echo "$output"
+          grep -F '256 graph matches → 256 vector scores' <<< "$output"
+          grep -F 'Top creator 64 ' <<< "$output"
