@@ -1,0 +1,29 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  example:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.x'
+          cache: false
+      - name: Run the published example from the README
+        env:
+          EXAMPLE: github.com/thesyncim/vibedb-ext/examples/shortlist@v0.13.0
+        run: |
+          grep -Fx "go run $EXAMPLE" README.md
+          output=$(go run "$EXAMPLE")
+          echo "$output"
+          grep -F '256 graph matches → 256 vector scores' <<< "$output"
+          grep -F 'Top creator 64 ' <<< "$output"

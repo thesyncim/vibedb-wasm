@@ -5,6 +5,11 @@ Build linked Go kernels and verified SQL projections in
 ranking, redaction and event examples now use the same scalar functions,
 batch columns and graph readers as VibeDB.
 
-Run `go run ./examples/shortlist` in vibedb-ext to filter candidates before
-vector scoring. Run `go run ./examples/extensions` in VibeDB to replace a
-ranking policy on a prepared statement and query a graph inside a transaction.
+Try graph filtering before vector scoring with Go 1.27 or later.
+
+```sh
+go run github.com/thesyncim/vibedb-ext/examples/shortlist@v0.13.0
+```
+
+In VibeDB, run `go run ./examples/extensions` to replace a ranking policy
+on a prepared statement and query a graph inside a transaction.
